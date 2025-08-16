@@ -1,0 +1,364 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chase Game</title>
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            margin: 0;
+            flex-direction: column;
+        }
+
+        #game-container {
+            position: relative;
+            background-color: #ffffff;
+            border-radius: 1.5rem; /* Rounded corners for the container */
+            box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+            padding: 1rem;
+            width: 90vw;
+            max-width: 600px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            overflow: hidden;
+        }
+
+        canvas {
+            background-color: #f9fafb;
+            border-radius: 1rem; /* Rounded corners for the canvas */
+            width: 100%;
+            height: 400px; /* Default height */
+            touch-action: none; /* Prevents default touch gestures like scrolling */
+        }
+
+        #ui-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(255, 255, 255, 0.8);
+            border-radius: 1.5rem;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            text-align: center;
+            transition: opacity 0.3s ease;
+        }
+
+        #game-over-message {
+            font-size: 2rem;
+            font-weight: bold;
+            color: #ef4444; /* red-500 */
+            margin-bottom: 1rem;
+        }
+
+        #final-score {
+            font-size: 1.5rem;
+            color: #4b5563; /* gray-600 */
+            margin-bottom: 2rem;
+        }
+
+        #start-button, #restart-button {
+            padding: 0.75rem 1.5rem;
+            background-color: #2563eb; /* blue-600 */
+            color: white;
+            font-weight: bold;
+            border-radius: 9999px; /* Full rounded corners */
+            border: none;
+            cursor: pointer;
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        #start-button:hover, #restart-button:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 8px 10px -3px rgba(0, 0, 0, 0.1), 0 4px 6px -2px rgba(0, 0, 0, 0.05);
+        }
+
+        #score-display {
+            position: absolute;
+            top: 1.5rem;
+            right: 1.5rem;
+            font-size: 1.5rem;
+            font-weight: bold;
+            color: #1f2937; /* gray-800 */
+            z-index: 10;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div id="score-display">Score: <span id="score">0</span></div>
+    <canvas id="gameCanvas"></canvas>
+    
+    <!-- UI Overlay for start and game over screens -->
+    <div id="ui-overlay">
+        <div id="start-screen" class="flex flex-col items-center">
+            <h1 class="text-3xl font-bold mb-4">Chase Game</h1>
+            <p class="text-gray-600 mb-8">Move the blue circle with your mouse or finger to avoid the red square!</p>
+            <button id="start-button">Start Game</button>
+        </div>
+        <div id="game-over-screen" class="hidden flex-col items-center">
+            <h2 id="game-over-message">Game Over!</h2>
+            <p id="final-score">Final Score: <span></span></p>
+            <button id="restart-button">Restart</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    // Get the canvas and its 2D context
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    
+    // Get UI elements
+    const uiOverlay = document.getElementById('ui-overlay');
+    const startScreen = document.getElementById('start-screen');
+    const gameOverScreen = document.getElementById('game-over-screen');
+    const startButton = document.getElementById('start-button');
+    const restartButton = document.getElementById('restart-button');
+    const scoreDisplay = document.getElementById('score');
+    const finalScoreDisplay = document.querySelector('#final-score span');
+
+    // Game state variables
+    let gameLoopId;
+    let score = 0;
+    let gameStarted = false;
+    let isGameOver = false;
+    let lastTime = 0;
+    const scoreIncreaseInterval = 100; // Increase score every 100ms
+    const baseEnemySpeed = 1.5;
+
+    // Player object
+    const player = {
+        x: canvas.width / 2,
+        y: canvas.height / 2,
+        radius: 15,
+        color: '#3b82f6', // blue-500
+
+        draw() {
+            ctx.beginPath();
+            ctx.arc(this.x, this.y, this.radius, 0, Math.PI * 2);
+            ctx.fillStyle = this.color;
+            ctx.fill();
+            ctx.closePath();
+        }
+    };
+
+    // Enemy object
+    const enemy = {
+        x: 0,
+        y: 0,
+        size: 30,
+        color: '#ef4444', // red-500
+        speed: baseEnemySpeed,
+
+        resetPosition() {
+            // Spawn the enemy on one of the edges of the canvas
+            const side = Math.floor(Math.random() * 4);
+            switch (side) {
+                case 0: // Top
+                    this.x = Math.random() * canvas.width;
+                    this.y = -this.size;
+                    break;
+                case 1: // Bottom
+                    this.x = Math.random() * canvas.width;
+                    this.y = canvas.height + this.size;
+                    break;
+                case 2: // Left
+                    this.x = -this.size;
+                    this.y = Math.random() * canvas.height;
+                    break;
+                case 3: // Right
+                    this.x = canvas.width + this.size;
+                    this.y = Math.random() * canvas.height;
+                    break;
+            }
+        },
+
+        update(playerX, playerY) {
+            // Calculate the direction vector to the player
+            const dx = playerX - (this.x + this.size / 2);
+            const dy = playerY - (this.y + this.size / 2);
+            const distance = Math.sqrt(dx * dx + dy * dy);
+
+            // Move towards the player
+            if (distance > 0) {
+                this.x += (dx / distance) * this.speed;
+                this.y += (dy / distance) * this.speed;
+            }
+        },
+
+        draw() {
+            ctx.fillStyle = this.color;
+            ctx.fillRect(this.x, this.y, this.size, this.size);
+        }
+    };
+
+    /**
+     * Resizes the canvas to fit the container and updates game elements.
+     */
+    function resizeCanvas() {
+        // Set canvas dimensions to its container's dimensions
+        const container = document.getElementById('game-container');
+        canvas.width = container.clientWidth - 32; // Subtract padding
+        canvas.height = Math.min(container.clientHeight - 100, 400);
+        player.x = canvas.width / 2;
+        player.y = canvas.height / 2;
+    }
+
+    /**
+     * Checks for collision between the player and the enemy.
+     * @returns {boolean} True if collision occurred, false otherwise.
+     */
+    function checkCollision() {
+        const playerCenter = { x: player.x, y: player.y };
+        const enemyCenter = { x: enemy.x + enemy.size / 2, y: enemy.y + enemy.size / 2 };
+
+        // Simple AABB vs Circle collision check
+        const distX = Math.abs(playerCenter.x - enemyCenter.x);
+        const distY = Math.abs(playerCenter.y - enemyCenter.y);
+
+        if (distX > (enemy.size / 2 + player.radius)) { return false; }
+        if (distY > (enemy.size / 2 + player.radius)) { return false; }
+
+        if (distX <= (enemy.size / 2)) { return true; }
+        if (distY <= (enemy.size / 2)) { return true; }
+
+        const dx = distX - enemy.size / 2;
+        const dy = distY - enemy.size / 2;
+        return (dx * dx + dy * dy <= (player.radius * player.radius));
+    }
+
+    /**
+     * The main game loop.
+     * @param {number} timestamp - The current time provided by requestAnimationFrame.
+     */
+    function gameLoop(timestamp) {
+        if (!gameStarted || isGameOver) return;
+
+        // Clear the entire canvas
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        // Update and draw the enemy
+        enemy.update(player.x, player.y);
+        enemy.draw();
+
+        // Draw the player
+        player.draw();
+
+        // Check for collision
+        if (checkCollision()) {
+            endGame();
+        }
+
+        // Update score based on time
+        if (timestamp - lastTime > scoreIncreaseInterval) {
+            score++;
+            scoreDisplay.textContent = score;
+            lastTime = timestamp;
+
+            // Increase enemy speed every 100 points
+            if (score % 100 === 0) {
+                enemy.speed += 0.5;
+            }
+        }
+
+        // Request the next frame
+        gameLoopId = requestAnimationFrame(gameLoop);
+    }
+
+    /**
+     * Starts the game.
+     */
+    function startGame() {
+        if (gameStarted) return;
+        gameStarted = true;
+        isGameOver = false;
+        score = 0;
+        scoreDisplay.textContent = score;
+        enemy.speed = baseEnemySpeed;
+        enemy.resetPosition();
+        
+        uiOverlay.style.opacity = '0';
+        uiOverlay.style.pointerEvents = 'none'; // Disable interactions with the overlay
+
+        lastTime = performance.now();
+        gameLoopId = requestAnimationFrame(gameLoop);
+    }
+
+    /**
+     * Ends the game and shows the game over screen.
+     */
+    function endGame() {
+        isGameOver = true;
+        cancelAnimationFrame(gameLoopId);
+
+        finalScoreDisplay.textContent = score;
+        startScreen.classList.add('hidden');
+        gameOverScreen.classList.remove('hidden');
+        
+        uiOverlay.style.opacity = '1';
+        uiOverlay.style.pointerEvents = 'auto'; // Re-enable interactions
+    }
+
+    // Event listeners for player movement (mouse and touch)
+    function updatePlayerPosition(event) {
+        if (!gameStarted || isGameOver) return;
+
+        // Get the coordinates relative to the canvas
+        const rect = canvas.getBoundingClientRect();
+        let clientX, clientY;
+
+        if (event.type.includes('mouse')) {
+            clientX = event.clientX;
+            clientY = event.clientY;
+        } else if (event.type.includes('touch')) {
+            clientX = event.touches[0].clientX;
+            clientY = event.touches[0].clientY;
+        } else {
+            return;
+        }
+        
+        // Calculate new player position, clamping to stay within canvas bounds
+        const newX = clientX - rect.left;
+        const newY = clientY - rect.top;
+
+        player.x = Math.max(player.radius, Math.min(newX, canvas.width - player.radius));
+        player.y = Math.max(player.radius, Math.min(newY, canvas.height - player.radius));
+    }
+
+    // Set up event listeners
+    canvas.addEventListener('mousemove', updatePlayerPosition);
+    canvas.addEventListener('touchmove', updatePlayerPosition, { passive: false });
+    startButton.addEventListener('click', startGame);
+    restartButton.addEventListener('click', () => {
+        // Reset and start a new game
+        gameStarted = false;
+        gameOverScreen.classList.add('hidden');
+        startScreen.classList.remove('hidden');
+        startGame();
+    });
+
+    // Resize the canvas initially and on window resize
+    window.addEventListener('resize', resizeCanvas);
+    window.onload = () => {
+        resizeCanvas();
+    };
+
+</script>
+</body>
+</html>
